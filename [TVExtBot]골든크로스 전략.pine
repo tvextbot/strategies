@@ -1,0 +1,44 @@
+//@version=6
+// 전설의 전략 실험실 3화 — 골든크로스 (50일선 · 200일선)
+// 규칙: 50일 이동평균이 200일 이동평균 위로 올라서면(골든크로스) 사고, 아래로 내려가면(데드크로스) 판다.
+// 「교차하는 순간」 대신 「50일선이 위에 있는 동안 보유」로 판단한다. 백테스트 시작 시점에 이미 위에 있어도 놓치지 않기 위해서다.
+// 주문은 신호가 난 봉이 끝난 뒤 다음 봉 시가에 체결된다.
+// margin_long/short = 0: 자본 100%로 들어갈 때 생기는 가짜 「마진 콜」 부분 청산을 끈다.
+strategy("전설의 전략 실험실 3화 골든크로스", overlay = true,
+     initial_capital = 10000, currency = currency.USD,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     margin_long = 0, margin_short = 0,
+     commission_type = strategy.commission.percent, commission_value = 0.05,
+     slippage = 2, pyramiding = 0)
+
+fastLen  = input.int(50, "빠른 선(일)", minval = 2, maxval = 400)
+slowLen  = input.int(200, "느린 선(일)", minval = 3, maxval = 600)
+maType   = input.string("SMA", "이동평균 종류", options = ["SMA", "EMA"])
+useShort = input.bool(false, "데드크로스에서 숏으로 뒤집기")
+startT   = input.time(timestamp("01 Jan 2020 00:00 +0000"), "백테스트 시작일")
+
+ma(src, len) => maType == "EMA" ? ta.ema(src, len) : ta.sma(src, len)
+fast = ma(close, fastLen)
+slow = ma(close, slowLen)
+
+// 이동평균이 다 차기 전(na)에는 기다린다
+ready   = not na(fast) and not na(slow)
+inRange = time >= startT and ready
+bull    = fast > slow
+gx      = ready and ta.crossover(fast, slow)
+dx      = ready and ta.crossunder(fast, slow)
+
+if inRange
+    if bull and strategy.position_size <= 0
+        strategy.entry("Long", strategy.long)
+    if not bull
+        if useShort
+            if strategy.position_size >= 0
+                strategy.entry("Short", strategy.short)
+        else if strategy.position_size > 0
+            strategy.close("Long", comment = "데드크로스")
+
+plot(fast, "빠른 선", color = color.new(color.orange, 0), linewidth = 2)
+plot(slow, "느린 선", color = color.new(color.teal, 0), linewidth = 2)
+plotshape(gx, "골든크로스", shape.triangleup, location.belowbar, color.new(color.yellow, 0), size = size.small)
+plotshape(dx, "데드크로스", shape.triangledown, location.abovebar, color.new(color.red, 0), size = size.small)
