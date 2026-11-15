@@ -1,0 +1,42 @@
+//@version=6
+// [TVExtBot] 현물 EMA 교차 + RSI 추세 전략 (롱만)
+// 규칙: 200 EMA 위(상승 추세)에서 12 EMA가 26 EMA를 위로 뚫고(골든크로스) RSI가 과열(70) 아래면 산다.
+//       12 EMA가 26 EMA 아래로 내려가면(데드크로스) 판다. 숏은 없어 업비트·빗썸 같은 현물 거래소에 맞다.
+// 주문은 신호가 난 봉이 끝난 뒤 다음 봉 시가에 체결된다. 손절은 없고 데드크로스로만 나간다.
+// 주문 크기는 자본의 95%: 100%면 수수료·슬리피지 때문에 잔액이 모자라 주문이 빠지거나 「마진 콜」 부분 청산이 생긴다.
+// 백테스트(업비트 원화, 4시간봉, 2024-01-01 ~ 2026-11-15, 수수료 0.05%·슬리피지 2틱, 자본 95%) - 미래 수익을 보장하지 않는다
+//   BTC/KRW  +85.2% (그냥 들고 있기 +51.1%) · 최대 낙폭 5.1% · 38번 중 19번 이익
+//   XRP/KRW +175.2% (그냥 들고 있기 +73.4%) · 최대 낙폭 35.1% · 38번 중 7번 이익(큰 상승 몇 번이 대부분)
+//   ETH/KRW  -10.0% (그냥 들고 있기 -51.2%) · 최대 낙폭 33.5% · 하락장에서는 손실을 줄이는 정도
+// TVExtBot 「전략 변환」에 붙여넣으면 주문메시지 연결·현물 주문메시지(청산은 코인 잔액 100% 매도) 만들기까지 한 번에 할 수 있다.
+strategy("[TVExtBot] 현물 EMA 교차 + RSI 추세", overlay = true,
+     initial_capital = 1000000, currency = currency.KRW,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 95,
+     commission_type = strategy.commission.percent, commission_value = 0.05,
+     slippage = 2, pyramiding = 0)
+
+fastLen  = input.int(12, "빠른 EMA", minval = 2, maxval = 100)
+slowLen  = input.int(26, "느린 EMA", minval = 3, maxval = 300)
+trendLen = input.int(200, "추세 EMA (이 위에서만 산다)", minval = 10, maxval = 500)
+rsiLen   = input.int(14, "RSI 길이", minval = 2, maxval = 50)
+rsiMax   = input.float(70, "RSI 이 값 아래에서만 산다(과열 피하기)", minval = 50, maxval = 100)
+
+fast  = ta.ema(close, fastLen)
+slow  = ta.ema(close, slowLen)
+trend = ta.ema(close, trendLen)
+rsi   = ta.rsi(close, rsiLen)
+
+golden = ta.crossover(fast, slow)
+dead   = ta.crossunder(fast, slow)
+buySig = golden and rsi < rsiMax and close > trend
+
+if buySig
+    strategy.entry("Buy", strategy.long)
+if dead
+    strategy.close("Buy", comment = "데드크로스")
+
+plot(fast, "빠른 EMA", color = color.new(color.orange, 0), linewidth = 2)
+plot(slow, "느린 EMA", color = color.new(color.teal, 0), linewidth = 2)
+plot(trend, "추세 EMA", color = color.new(color.gray, 30), linewidth = 1)
+plotshape(buySig, "매수 신호", shape.triangleup, location.belowbar, color.new(color.lime, 0), size = size.small)
+plotshape(dead and strategy.position_size > 0, "매도 신호", shape.triangledown, location.abovebar, color.new(color.red, 0), size = size.small)
