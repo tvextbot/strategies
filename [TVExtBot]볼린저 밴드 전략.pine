@@ -1,0 +1,50 @@
+//@version=6
+// 전설의 전략 실험실 4화 — 볼린저 밴드 (20일 · 2표준편차)
+// 띠 = 가운데 선(20일 평균) ± 2 × 표준편차. 같은 띠를 두 가지 정반대 방식으로 쓴다.
+//   되돌림: 종가가 아래 띠 밑으로 내려가면 산다(너무 떨어졌다) → 가운데 선 위로 돌아오면 판다
+//   돌파  : 종가가 위 띠 위로 올라가면 산다(힘이 세다)     → 가운데 선 아래로 내려오면 판다
+// 주문은 신호가 난 봉이 끝난 뒤 다음 봉 시가에 체결된다.
+// margin_long/short = 0: 자본 100%로 들어갈 때 생기는 가짜 「마진 콜」 부분 청산을 끈다.
+strategy("전설의 전략 실험실 4화 볼린저 밴드", overlay = true,
+     initial_capital = 10000, currency = currency.USD,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     margin_long = 0, margin_short = 0,
+     commission_type = strategy.commission.percent, commission_value = 0.05,
+     slippage = 2, pyramiding = 0)
+
+mode     = input.string("되돌림", "사용 방식", options = ["되돌림", "돌파"])
+length   = input.int(20, "기간(일)", minval = 5, maxval = 200)
+mult     = input.float(2.0, "띠 폭(표준편차 배수)", minval = 0.5, maxval = 4.0, step = 0.1)
+useShort = input.bool(false, "반대 방향 숏도 하기")
+startT   = input.time(timestamp("01 Jan 2020 00:00 +0000"), "백테스트 시작일")
+
+basis = ta.sma(close, length)
+dev   = mult * ta.stdev(close, length)
+upper = basis + dev
+lower = basis - dev
+
+ready   = not na(basis)
+inRange = time >= startT and ready
+isRev   = mode == "되돌림"
+
+// 되돌림: 아래 띠 밑 → 롱, 위 띠 위 → 숏 / 돌파: 위 띠 위 → 롱, 아래 띠 밑 → 숏
+longSig  = isRev ? close < lower : close > upper
+shortSig = isRev ? close > upper : close < lower
+// 청산은 둘 다 가운데 선 기준
+longExit  = isRev ? close > basis : close < basis
+shortExit = isRev ? close < basis : close > basis
+
+if inRange
+    if strategy.position_size > 0 and longExit
+        strategy.close("Long", comment = "가운데 선")
+    if strategy.position_size < 0 and shortExit
+        strategy.close("Short", comment = "가운데 선")
+    if longSig and strategy.position_size <= 0
+        strategy.entry("Long", strategy.long)
+    if useShort and shortSig and strategy.position_size >= 0
+        strategy.entry("Short", strategy.short)
+
+p1 = plot(upper, "위 띠", color = color.new(color.teal, 0))
+plot(basis, "가운데 선", color = color.new(color.orange, 0), linewidth = 2)
+p2 = plot(lower, "아래 띠", color = color.new(color.teal, 0))
+fill(p1, p2, color = color.new(color.teal, 92), title = "띠 안쪽")
