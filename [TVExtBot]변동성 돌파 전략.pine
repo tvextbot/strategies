@@ -1,0 +1,34 @@
+//@version=6
+// 전설의 전략 실험실 5화 — 래리 윌리엄스 「변동성 돌파」
+// 오늘 가격이 「오늘 시가 + 어제 하루 움직인 폭(고가 - 저가) × K」를 넘으면 그 가격에 산다.
+// 산 다음 날 시가에 무조건 판다(하루만 들고 있는다).
+//   · 코인은 쉬지 않고 거래되므로 오늘 시가 = 어제 종가로 보고, 어제 봉이 끝날 때 다음 날 살 가격을 미리 걸어 둔다.
+//   · 추세 필터를 켜면 어제 종가가 N일 평균 위일 때만 산다(오르는 시장에서만).
+// margin_long = 0: 자본 100%로 들어갈 때 생기는 가짜 「마진 콜」 부분 청산을 끈다.
+strategy("전설의 전략 실험실 5화 변동성 돌파", overlay = true,
+     initial_capital = 10000, currency = currency.USD,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     margin_long = 0, margin_short = 0,
+     commission_type = strategy.commission.percent, commission_value = 0.05,
+     slippage = 2, pyramiding = 0)
+
+k       = input.float(0.5, "K(어제 폭의 몇 배를 넘으면 살까)", minval = 0.1, maxval = 2.0, step = 0.1)
+maLen   = input.int(0, "추세 필터 평균선(일, 0이면 끔)", minval = 0, maxval = 200)
+startT  = input.time(timestamp("01 Jan 2020 00:00 +0000"), "백테스트 시작일")
+
+rangeY  = high - low                    // 이 봉(=내일 기준 「어제」)의 하루 폭
+target  = close + rangeY * k            // 내일 살 가격: 내일 시가(=오늘 종가) + 폭 × K
+ma      = maLen > 0 ? ta.sma(close, maLen) : na
+trendOk = maLen == 0 or (not na(ma) and close > ma)
+
+if time >= startT
+    // 1) 들고 있으면 다음 날 시가에 판다
+    if strategy.position_size > 0
+        strategy.close("Long", comment = "다음 날 시가")
+    // 2) 내일 살 가격을 걸어 둔다(내일 고가가 닿으면 그 가격에 체결)
+    strategy.cancel("Long")
+    if trendOk
+        strategy.entry("Long", strategy.long, stop = target, comment = "돌파")
+
+plot(target, "내일 살 가격", color = color.new(color.orange, 0), style = plot.style_stepline)
+plot(maLen > 0 ? ma : na, "추세 필터 평균선", color = color.new(color.teal, 0))
