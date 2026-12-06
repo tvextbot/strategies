@@ -1,0 +1,46 @@
+//@version=6
+// 전설의 전략 실험실 6화 — 웰스 와일더 「RSI」(1978)
+// 원조: RSI가 30 아래로 내려가면 사고, 70 위로 올라가면 판다(그 전까지는 들고 있는다).
+// 거꾸로: RSI가 70 위로 올라서면 사고(힘이 붙었다), 아래 선(기본 50) 밑으로 내려가면 판다.
+//   · 신호는 봉이 끝날 때 보고, 다음 봉 시가에 주문한다.
+//   · 추세 필터를 켜면 종가가 N일 평균 위일 때만 산다.
+// margin_long = 0: 자본 100%로 들어갈 때 생기는 가짜 「마진 콜」 부분 청산을 끈다.
+strategy("전설의 전략 실험실 6화 RSI", overlay = false,
+     initial_capital = 10000, currency = currency.USD,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     margin_long = 0, margin_short = 0,
+     commission_type = strategy.commission.percent, commission_value = 0.05,
+     slippage = 2, pyramiding = 0)
+
+mode   = input.string("원조(30에 사고 70에 판다)", "쓰는 방법",
+     options = ["원조(30에 사고 70에 판다)", "거꾸로(70에 사고 50에 판다)"])
+len    = input.int(14, "RSI 기간", minval = 2, maxval = 100)
+lo     = input.float(30, "원조: 살 선(이 아래면 산다)", minval = 1, maxval = 99)
+hi     = input.float(70, "원조: 팔 선 / 거꾸로: 살 선", minval = 1, maxval = 99)
+exitM  = input.float(50, "거꾸로: 팔 선(이 아래로 내려가면 판다)", minval = 1, maxval = 99)
+maLen  = input.int(0, "추세 필터 평균선(일, 0이면 끔)", minval = 0, maxval = 400)
+startT = input.time(timestamp("01 Jan 2020 00:00 +0000"), "백테스트 시작일")
+
+r       = ta.rsi(close, len)
+ma      = maLen > 0 ? ta.sma(close, maLen) : na
+trendOk = maLen == 0 or (not na(ma) and close > ma)
+upHi    = ta.crossover(r, hi)
+dnExit  = ta.crossunder(r, exitM)
+orig    = str.startswith(mode, "원조")
+
+if time >= startT
+    if orig
+        if strategy.position_size == 0 and r < lo and trendOk
+            strategy.entry("Long", strategy.long, comment = "침체에서 산다")
+        if strategy.position_size > 0 and r > hi
+            strategy.close("Long", comment = "과열에서 판다")
+    else
+        if strategy.position_size == 0 and upHi and trendOk
+            strategy.entry("Long", strategy.long, comment = "힘이 붙었다")
+        if strategy.position_size > 0 and dnExit
+            strategy.close("Long", comment = "힘이 빠졌다")
+
+plot(r, "RSI", color = color.new(color.white, 0))
+hline(70, "70", color = color.new(color.red, 0), linestyle = hline.style_dashed)
+hline(50, "50", color = color.new(color.gray, 40), linestyle = hline.style_dotted)
+hline(30, "30", color = color.new(color.green, 0), linestyle = hline.style_dashed)
