@@ -1,0 +1,40 @@
+//@version=6
+// 전설의 전략 실험실 7화 — 제럴드 아펠 「MACD」(1970년대 후반)
+// 교과서: MACD 선이 신호선을 위로 뚫으면 사고, 아래로 뚫으면 판다.
+// 0선 교차: MACD 선이 0 위로 올라서면 사고, 0 아래로 내려가면 판다.
+//   · MACD 선 = 12일 지수평균 - 26일 지수평균. 그래서 0선 교차는 「12일선과 26일선의 골든크로스」와 같다.
+//   · 신호는 봉이 끝날 때 보고, 다음 봉 시가에 주문한다. 롱만(사고팔기만) 한다.
+// margin_long = 0: 자본 100%로 들어갈 때 생기는 가짜 「마진 콜」 부분 청산을 끈다.
+strategy("전설의 전략 실험실 7화 MACD", overlay = false,
+     initial_capital = 10000, currency = currency.USD,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     margin_long = 0, margin_short = 0,
+     commission_type = strategy.commission.percent, commission_value = 0.05,
+     slippage = 2, pyramiding = 0)
+
+mode   = input.string("교과서(신호선 교차)", "쓰는 방법",
+     options = ["교과서(신호선 교차)", "0선 교차"])
+zone   = input.string("가리지 않음", "교과서: 살 자리",
+     options = ["가리지 않음", "0선 위에서만", "0선 아래에서만"])
+fastL  = input.int(12, "빠른 평균(일)", minval = 2, maxval = 200)
+slowL  = input.int(26, "느린 평균(일)", minval = 3, maxval = 400)
+sigL   = input.int(9, "신호선(일)", minval = 1, maxval = 100)
+startT = input.time(timestamp("01 Jan 2020 00:00 +0000"), "백테스트 시작일")
+
+[macdL, sigLine, hist] = ta.macd(close, fastL, slowL, sigL)
+textbook = str.startswith(mode, "교과서")
+zoneOk   = zone == "가리지 않음" or (zone == "0선 위에서만" and macdL > 0) or (zone == "0선 아래에서만" and macdL < 0)
+buySig   = textbook ? (ta.crossover(macdL, sigLine) and zoneOk) : ta.crossover(macdL, 0)
+sellSig  = textbook ? ta.crossunder(macdL, sigLine) : ta.crossunder(macdL, 0)
+
+if time >= startT
+    if strategy.position_size == 0 and buySig
+        strategy.entry("Long", strategy.long, comment = textbook ? "신호선 위로" : "0선 위로")
+    if strategy.position_size > 0 and sellSig
+        strategy.close("Long", comment = textbook ? "신호선 아래로" : "0선 아래로")
+
+plot(hist, "히스토그램", style = plot.style_columns,
+     color = hist >= 0 ? color.new(color.teal, 50) : color.new(color.red, 50))
+plot(macdL, "MACD 선", color = color.new(color.blue, 0), linewidth = 2)
+plot(sigLine, "신호선", color = color.new(color.orange, 0))
+hline(0, "0선", color = color.new(color.gray, 0), linestyle = hline.style_dashed)
