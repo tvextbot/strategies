@@ -1,0 +1,45 @@
+//@version=6
+// 전설의 전략 실험실 8화 — 웰스 와일더 「파라볼릭 SAR」(1978)
+// SAR = Stop And Reverse(멈추고 뒤집는다).
+// 원조: 종가가 점(SAR) 위로 올라서면 사고(롱), 점 아래로 내려가면 팔고 바로 숏. 언제나 사 있거나 팔아 있다.
+// 롱만: 종가가 점 위면 사 있고, 점 아래로 내려가면 팔고 현금으로 쉰다(숏은 하지 않는다).
+//   · 신호는 봉이 끝날 때 보고, 다음 봉 시가에 주문한다(와일더 원래 방식은 장중에 점을 건드리는 순간 뒤집는다).
+//   · 「시작값·증가값·최대값」을 낮추면 점이 천천히 따라와서 덜 뒤집는다.
+// margin_long·margin_short = 0: 자본 100%로 들어갈 때 생기는 가짜 「마진 콜」 부분 청산을 끈다.
+strategy("전설의 전략 실험실 8화 파라볼릭 SAR", overlay = true,
+     initial_capital = 10000, currency = currency.USD,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     margin_long = 0, margin_short = 0,
+     commission_type = strategy.commission.percent, commission_value = 0.05,
+     slippage = 2, pyramiding = 0)
+
+mode   = input.string("원조(롱·숏 뒤집기)", "쓰는 방법",
+     options = ["원조(롱·숏 뒤집기)", "롱만(숏 안 함)"])
+afStart = input.float(0.02, "시작값", minval = 0.001, step = 0.005)
+afInc   = input.float(0.02, "증가값", minval = 0.001, step = 0.005)
+afMax   = input.float(0.2, "최대값", minval = 0.01, step = 0.05)
+maLen   = input.int(0, "롱만: 추세 필터 평균선(일, 0이면 끔)", minval = 0, maxval = 400)
+startT  = input.time(timestamp("01 Jan 2020 00:00 +0000"), "백테스트 시작일")
+
+sar     = ta.sar(afStart, afInc, afMax)
+above   = sar < close
+upX     = above and not above[1]
+dnX     = not above and above[1]
+ma      = maLen > 0 ? ta.sma(close, maLen) : na
+trendOk = maLen == 0 or (not na(ma) and close > ma)
+orig    = str.startswith(mode, "원조")
+
+if time >= startT
+    if orig
+        if upX
+            strategy.entry("Long", strategy.long, comment = "점 위로: 롱")
+        if dnX
+            strategy.entry("Short", strategy.short, comment = "점 아래로: 숏")
+    else
+        if strategy.position_size == 0 and above and trendOk
+            strategy.entry("Long", strategy.long, comment = "점 위: 산다")
+        if strategy.position_size > 0 and dnX
+            strategy.close("Long", comment = "점 아래로: 판다")
+
+plot(sar, "SAR", style = plot.style_circles, linewidth = 2,
+     color = above ? color.new(color.green, 0) : color.new(color.red, 0))
