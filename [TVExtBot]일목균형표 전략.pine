@@ -1,0 +1,61 @@
+//@version=6
+// 전설의 전략 실험실 9화 — 호소다 고이치(필명 일목산인) 「일목균형표」
+// 전환선(9) = 최근 9봉 최고가와 최저가의 가운데, 기준선(26) = 최근 26봉의 가운데
+// 선행스팬 A = (전환선+기준선)/2, 선행스팬 B = 최근 52봉의 가운데. 둘을 26봉 앞으로 옮겨 그린 것이 「구름」
+// 쓰는 방법(모두 롱만, 신호는 봉이 끝날 때 보고 다음 봉 시가에 주문):
+//   구름 위에서만: 종가가 구름 위면 사고, 종가가 구름 안으로 들어가면 판다
+//   구름 돌파: 종가가 구름 위면 사고, 구름 아래로 빠져나가면 판다
+//   삼역호전: 전환선 > 기준선, 종가 > 25봉 전 종가, 종가 > 구름 세 가지가 모두 맞으면 사고, 세 가지가 모두 반대가 되면 판다
+//   전환선·기준선 교차: 전환선이 기준선을 위로 뚫으면 사고, 아래로 뚫으면 판다
+// margin_long = 0: 자본 100%로 들어갈 때 생기는 가짜 「마진 콜」 부분 청산을 끈다.
+strategy("전설의 전략 실험실 9화 일목균형표", overlay = true,
+     initial_capital = 10000, currency = currency.USD,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     margin_long = 0, margin_short = 0,
+     commission_type = strategy.commission.percent, commission_value = 0.05,
+     slippage = 2, pyramiding = 0)
+
+mode = input.string("구름 위에서만", "쓰는 방법",
+     options = ["구름 위에서만", "구름 돌파", "삼역호전", "전환선·기준선 교차"])
+tenkanLen = input.int(9, "전환선 기간", minval = 1)
+kijunLen  = input.int(26, "기준선 기간", minval = 1)
+spanBLen  = input.int(52, "선행스팬 B 기간", minval = 1)
+shift     = input.int(26, "구름·후행 거리", minval = 2)
+startT    = input.time(timestamp("01 Jan 2020 00:00 +0000"), "백테스트 시작일")
+
+middle(len) => math.avg(ta.lowest(low, len), ta.highest(high, len))
+tenkan = middle(tenkanLen)
+kijun  = middle(kijunLen)
+spanA  = math.avg(tenkan, kijun)
+spanB  = middle(spanBLen)
+// 오늘 봉에 그려진 구름 = shift-1봉 전에 계산한 선행스팬
+cloudTop    = math.max(spanA[shift - 1], spanB[shift - 1])
+cloudBottom = math.min(spanA[shift - 1], spanB[shift - 1])
+momentum    = ta.mom(close, shift - 1)
+
+buy  = false
+sell = false
+if mode == "구름 위에서만"
+    buy  := close > cloudTop
+    sell := close < cloudTop
+else if mode == "구름 돌파"
+    buy  := close > cloudTop
+    sell := close < cloudBottom
+else if mode == "삼역호전"
+    buy  := tenkan > kijun and momentum > 0 and close > cloudTop
+    sell := tenkan < kijun and momentum < 0 and close < cloudBottom
+else
+    buy  := ta.crossover(tenkan, kijun)
+    sell := ta.crossunder(tenkan, kijun)
+
+if time >= startT
+    if strategy.position_size == 0 and buy and not sell
+        strategy.entry("Long", strategy.long, comment = "산다")
+    if strategy.position_size > 0 and sell
+        strategy.close("Long", comment = "판다")
+
+plot(tenkan, "전환선", color = color.new(color.teal, 0))
+plot(kijun, "기준선", color = color.new(color.orange, 0))
+pA = plot(spanA, "선행스팬 A", offset = shift - 1, color = color.new(color.green, 50))
+pB = plot(spanB, "선행스팬 B", offset = shift - 1, color = color.new(color.red, 50))
+fill(pA, pB, color = spanA > spanB ? color.new(color.green, 85) : color.new(color.red, 85), title = "구름")
