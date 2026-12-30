@@ -1,0 +1,177 @@
+// This source code is subject to the terms of the Mozilla Public License 2.0 at https://mozilla.org/MPL/2.0/
+// © TVExtBot
+//@strategy_alert_message {{strategy.order.alert_message}}
+//@version=6
+
+strategy("Trend Grid Spot", shorttitle = "Trend Grid", overlay = true, initial_capital = 1000, commission_type = strategy.commission.percent, commission_value = 0.15, pyramiding = 20, close_entries_rule = "ANY")
+
+G1 = "1. 자동매매 알림 (안 쓰면 비워 두기)"
+token       = input.string("", "인증키", group = G1, display = display.none, tooltip = "차트에는 보이지 않지만 설정 창에서는 보입니다. 인증키를 넣은 차트는 공유하지 마세요")
+buyOrderid  = input.string("", "매수주문ID", group = G1, inline = "b", display = display.none)
+buyMemo     = input.string("", "메모", group = G1, inline = "b", display = display.none)
+sellOrderid = input.string("", "매도주문ID", group = G1, inline = "s", display = display.none)
+sellMemo    = input.string("", "메모", group = G1, inline = "s", display = display.none)
+closeOrderid = input.string("", "전량매도주문ID", group = G1, inline = "c", display = display.none)
+closeMemo   = input.string("", "메모", group = G1, inline = "c", display = display.none)
+resend = input.bool(true, "전량 매도 한 번 더 보내기", group = G1, display = display.none, tooltip = "주문이 실패했을 때를 대비해, 전량 매도 다음 봉이 끝날 때 같은 메시지를 한 번 더 보냅니다. 이미 다 팔렸다면 '잔액 없음'이나 '최소 주문금액' 알림이 올 수 있는데 정상입니다")
+
+G2 = "2. 매매 시작"
+sTime = input.time(timestamp("01 Jan 2018 00:00 +0000"), "시작 시각 (실전은 지금으로)", group = G2, tooltip = "자동매매를 시작할 때 지금 시각으로 바꾼 뒤 얼러트를 만드세요. 그래야 전략의 칸 수와 실제 잔고가 맞습니다.\n보유 중에 얼러트를 다시 만들 때는 이 시각을 바꾸지 말고, 패널의 '가진 칸'이 실제 잔고와 맞는지 보세요")
+
+G3 = "3. 그리드"
+N     = 10   // 자금을 나누는 칸 수. 주문메시지의 한 칸 금액(투입 자금의 9.5%)과 맞물려 있어 고정합니다
+nBase = input.int(6, "기본 보유 칸 (10칸 중)", minval = 0, maxval = 9, group = G3, tooltip = "상승 추세일 때 먼저 사 두는 칸입니다. 줄이면 수익과 낙폭이 함께 줄어듭니다. 나머지 칸은 떨어질 때 나눠 사고 오르면 팝니다")
+gk    = input.float(1.0, "칸 간격 (하루 변동폭의 배수)", minval = 0.25, maxval = 3, step = 0.25, group = G3, tooltip = "1이면 하루 평균 변동폭(ATR 14일)만큼 벌립니다. 코인과 장세에 맞춰 스스로 바뀝니다")
+dayN  = input.int(100, "추세 판단 일봉 EMA", minval = 20, maxval = 300, group = G3)
+btcSym = input.symbol("BINANCE:BTCUSDT", "비트코인 장세 기준", group = G3, tooltip = "이 코인과 비트코인이 모두 일봉 EMA 위일 때만 삽니다. 하나라도 내려가면 전부 팝니다")
+
+G4 = "4. 차트 보기"
+showLines = input.bool(true, "그리드 줄", group = G4)
+showBg    = input.bool(true, "쉬는 구간 배경 (주황)", group = G4)
+showInfo  = input.bool(true, "상태 패널", group = G4)
+showTbl   = input.bool(true, "수익률 표", group = G4)
+tblYrs    = input.int(5, "표에 보일 연도 수", minval = 1, maxval = 20, group = G4)
+
+inDateRange = time >= sTime
+notSet = sTime <= timestamp("01 Jan 2018 00:00 +0000")   // 시작 시각을 아직 안 바꿈
+var int firstT = time
+isLast = barstate.islast or barstate.islastconfirmedhistory   // 지금 봉이 끝나기 전에도 패널과 표가 보이게
+
+// ───── 추세와 간격 (이미 끝난 일봉만 씀) ─────
+[coinUp, atrPct] = request.security(syminfo.tickerid, "D", [close[1] > ta.ema(close, dayN)[1], ta.atr(14)[1] / close[1]], lookahead = barmerge.lookahead_on)
+btcUp = request.security(btcSym, "D", close[1] > ta.ema(close, dayN)[1], lookahead = barmerge.lookahead_on)
+regime = coinUp and btcUp and not na(atrPct)
+// 시작 시각이나 쉬는 구간이 차트 안에 있어야 가진 칸을 정확히 셀 수 있습니다
+var bool histOk = firstT <= sTime
+if not regime
+    histOk := true
+
+// ───── 지금 가진 칸 (실제 체결 기준) ─────
+int have = 0
+int grid = 0
+if strategy.opentrades > 0
+    for i = 0 to strategy.opentrades - 1
+        have += 1
+        if str.startswith(strategy.opentrades.entry_id(i), "G")
+            grid += 1
+base = have - grid
+
+// 기준가: 그리드 칸이 비어 있는 동안 가장 높은 종가를 따라 올라감
+var float anc = na
+var float gap = na
+var float unit = na
+if not regime or not inDateRange
+    anc := na
+else if grid == 0 and (na(anc) or close > anc)
+    anc := close
+    gap := math.min(0.9 / (N - nBase), math.max(0.006, atrPct * gk))   // 줄 가격이 0 아래로 가지 않게 상한
+if have == 0
+    unit := strategy.equity / N * 0.99
+ln(int k) => anc * (1 - gap * k)
+
+// ───── 설정 확인과 메시지 ─────
+tk = str.trim(token)
+idB = str.trim(buyOrderid)
+idS = str.trim(sellOrderid)
+idC = str.trim(closeOrderid)
+linked = tk != "" or idB != "" or idS != "" or idC != ""
+sec = timeframe.in_seconds()
+err = not chart.is_standard ? "하이킨아시·렌코가 아닌 일반 차트로 바꾸세요" : sec > 14400 ? "4시간 이하 시간봉으로 바꾸세요" : not linked ? "" : (syminfo.type == "swap" or syminfo.type == "futures" or str.endswith(syminfo.ticker, ".P")) ? "현물 차트로 바꾸세요" : tk == "" ? "인증키를 넣으세요" : idB == "" ? "매수주문ID를 넣으세요" : idS == "" ? "매도주문ID를 넣으세요" : idC == "" ? "전량매도주문ID를 넣으세요" : idB == idS or idB == idC or idS == idC ? "주문ID 세 개가 서로 달라야 합니다" : notSet ? "시작 시각을 지금으로 바꾸세요" : ""
+clean(string s) => str.replace_all(str.replace_all(s, '"', ""), "\\", "")
+msg(string id, string memo, string txt) => linked ? 'TVM:{"orderid":"' + clean(id) + '","memo":"' + clean(memo) + '","token":"' + clean(tk) + '"}:MVT' : syminfo.ticker + " " + txt
+buyMsg = msg(idB, buyMemo, "한 칸 매수")
+closeMsg = msg(idC, closeMemo, "전량 매도")
+// 설정이 덜 됐으면 전략도 사지 않습니다(아래 err == "" 조건). 매도는 주문ID가 있으면 늘 보냅니다
+
+// ───── 주문 (한 봉에 한 건) ─────
+if have > 0 and not regime
+    strategy.close_all(comment = "추세 끝", alert_message = closeMsg, disable_alert = linked and (tk == "" or idC == ""))
+else if inDateRange and regime
+    if grid > 0 and close >= ln(grid) * (1 + gap)
+        last = have == 1   // 마지막 한 칸은 전량 매도로 남는 수량까지 정리
+        strategy.close("G" + str.tostring(grid), comment = "그리드 매도", alert_message = last ? closeMsg : msg(idS, sellMemo, "한 칸 매도"), disable_alert = linked and (tk == "" or (last ? idC : idS) == ""))
+    else if err == "" and base < nBase and grid == 0
+        strategy.entry("B" + str.tostring(base + 1), strategy.long, qty = unit / close, comment = "기본 매수", alert_message = buyMsg)
+    else if err == "" and grid < N - nBase and close <= ln(grid + 1)
+        strategy.entry("G" + str.tostring(grid + 1), strategy.long, qty = unit / close, comment = "그리드 매수", alert_message = buyMsg)
+
+// 전량 매도가 실패했을 때를 대비해 다음 봉이 끝날 때 한 번 더 보냄. 다시 상승 추세가 됐으면 보내지 않습니다
+if resend and linked and tk != "" and idC != "" and have == 0 and nz(have[1]) > 0 and not regime
+    alert(closeMsg, alert.freq_once_per_bar_close)
+
+// ───── 차트 ─────
+UP = color.rgb(38, 166, 154)
+DN = color.rgb(239, 83, 80)
+OR = color.rgb(255, 152, 0)
+GR = color.rgb(42, 46, 57)
+bgcolor(showBg and not regime ? color.new(OR, 90) : na, title = "쉬는 구간")
+plot(regime ? strategy.position_avg_price : na, "평균 매수가", color = color.new(color.silver, 10), style = plot.style_linebr, linewidth = 2)
+
+var array<line> gl = array.new<line>()
+var array<label> gt = array.new<label>()
+if isLast
+    while gl.size() > 0
+        line.delete(gl.pop())
+    while gt.size() > 0
+        label.delete(gt.pop())
+    if showLines and regime and inDateRange
+        for k = 0 to N - nBase
+            y = ln(k)
+            c = k == 0 ? color.gray : k <= grid ? UP : color.rgb(100, 181, 246)
+            gl.push(line.new(bar_index - 60, y, bar_index + 8, y, color = c, style = k <= grid ? line.style_solid : line.style_dashed))
+            gt.push(label.new(bar_index - 60, y, k == 0 ? "기준가" : k <= grid ? str.tostring(k) + "칸 보유" : str.tostring(k) + "칸 매수 대기", style = label.style_label_right, color = color.new(c, 100), textcolor = c, size = size.small))
+
+row(table t, int r, string k, string v, color bg) =>
+    t.cell(0, r, k, text_color = color.silver, bgcolor = color.rgb(42, 46, 57), text_size = size.small, text_halign = text.align_left)
+    t.cell(1, r, v, text_color = color.white, bgcolor = bg, text_size = size.small)
+var table info = table.new(position.top_right, 2, 8, border_width = 1, border_color = color.rgb(20, 22, 30))
+if (showInfo or err != "") and isLast
+    pl = have > 0 ? (close / strategy.position_avg_price - 1) * 100 : 0.0
+    row(info, 0, "지금", not inDateRange ? "시작 시각 기다리는 중" : not regime ? "쉬는 중 (하락 추세)" : err != "" ? "매수 멈춤 (맨 아래 확인)" : base < nBase and grid == 0 ? "기본 칸 사는 중" : "그리드 매매 중", not inDateRange ? GR : not regime ? OR : err != "" ? DN : UP)
+    row(info, 1, "가진 칸", str.tostring(have) + " / " + str.tostring(N) + " (그리드 " + str.tostring(grid) + ")" + (histOk ? "" : " 잔고와 비교하세요"), histOk ? GR : OR)
+    row(info, 2, "평가손익", have > 0 ? str.tostring(pl, "0.00") + "%" : "-", have == 0 ? GR : pl >= 0 ? UP : DN)
+    row(info, 3, "다음 매수", inDateRange and regime and grid < N - nBase ? str.tostring(ln(grid + 1), format.mintick) : "-", GR)
+    row(info, 4, "다음 매도", inDateRange and regime and grid > 0 ? str.tostring(ln(grid) * (1 + gap), format.mintick) : "-", GR)
+    row(info, 5, "이 코인 일봉", coinUp ? "상승" : "하락", coinUp ? UP : DN)
+    row(info, 6, "비트코인 일봉", btcUp ? "상승" : "하락", btcUp ? UP : DN)
+    row(info, 7, "자동매매", err != "" ? err : linked ? "연결됨" : "연결 안 함", err != "" ? DN : linked ? UP : GR)
+
+// ───── 월별·연간 수익률 표 (평가손익 포함, UTC 기준) ─────
+eqv = strategy.equity
+yr = year(time, "UTC")
+mo = month(time, "UTC")
+var array<int> yrs = array.new<int>()
+var matrix<float> pnl = matrix.new<float>(0, 13, na)
+var int lastMo = 0
+var float mBase = na
+var float yBase = na
+if inDateRange
+    prevEq = nz(eqv[1], strategy.initial_capital)
+    if yrs.size() == 0 or yrs.get(math.max(yrs.size() - 1, 0)) != yr
+        yrs.push(yr)
+        pnl.add_row(pnl.rows(), array.new<float>(13, na))
+        yBase := prevEq
+        lastMo := 0
+    if mo != lastMo
+        mBase := prevEq
+        lastMo := mo
+    pnl.set(pnl.rows() - 1, mo - 1, (eqv / mBase - 1) * 100)
+    pnl.set(pnl.rows() - 1, 12, (eqv / yBase - 1) * 100)
+
+if showTbl and isLast and yrs.size() > 0
+    n = math.min(yrs.size(), tblYrs)
+    k0 = yrs.size() - n
+    var table tb = na
+    table.delete(tb)
+    tb := table.new(position.bottom_center, 14, n + 2, border_width = 1, border_color = color.rgb(20, 22, 30))
+    tb.cell(0, 0, "%", text_color = color.white, bgcolor = GR, text_size = size.tiny)
+    for j = 0 to 12
+        tb.cell(j + 1, 0, j == 12 ? "연간" : str.tostring(j + 1) + "월", text_color = color.white, bgcolor = GR, text_size = size.tiny)
+    for i = 0 to n - 1
+        tb.cell(0, i + 1, str.tostring(yrs.get(k0 + i)), text_color = color.white, bgcolor = GR, text_size = size.tiny)
+        for j = 0 to 12
+            v = pnl.get(k0 + i, j)
+            tb.cell(j + 1, i + 1, na(v) ? "" : str.tostring(v, "0.0"), text_color = color.white, bgcolor = na(v) ? GR : v >= 0 ? color.rgb(34, 130, 110) : color.rgb(200, 70, 70), text_size = size.tiny)
+    pf = strategy.grossloss > 0 ? strategy.grossprofit / strategy.grossloss : na
+    tb.cell(0, n + 1, "전체 기간: 총수익 " + str.tostring((eqv / strategy.initial_capital - 1) * 100, "0.0") + "%   최대 낙폭 " + str.tostring(strategy.max_drawdown_percent, "0.0") + "%   수익지수 " + (na(pf) ? "-" : str.tostring(pf, "0.00")), text_color = color.white, bgcolor = GR, text_size = size.tiny)
+    tb.merge_cells(0, n + 1, 13, n + 1)
