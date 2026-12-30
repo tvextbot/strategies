@@ -1,0 +1,36 @@
+//@version=6
+// 전설의 전략 실험실 10화 — 올리비에 스방(Olivier Seban) 「슈퍼트렌드」
+// 선 = 최근 ATR(하루 평균 움직임 폭)의 「배수」만큼 떨어진 곳에 긋는 한 줄
+//   오르는 중: 가격 아래에 초록 선, 내려가지 않고 올라가기만 한다
+//   내리는 중: 가격 위에 빨간 선, 올라가지 않고 내려가기만 한다
+//   종가가 선을 뚫으면 선이 반대쪽으로 뒤집힌다
+// 쓰는 방법(신호는 봉이 끝날 때 보고 다음 봉 시가에 주문):
+//   롱만: 선이 초록으로 바뀌면 사고, 빨강으로 바뀌면 판다
+//   롱·숏(원조): 초록이면 롱, 빨강이면 숏. 쉬지 않고 늘 들고 있다
+// margin_long·margin_short = 0: 자본 100%로 들어갈 때 생기는 가짜 「마진 콜」 부분 청산을 끈다.
+strategy("전설의 전략 실험실 10화 슈퍼트렌드", overlay = true,
+     initial_capital = 10000, currency = currency.USD,
+     default_qty_type = strategy.percent_of_equity, default_qty_value = 100,
+     margin_long = 0, margin_short = 0,
+     commission_type = strategy.commission.percent, commission_value = 0.05,
+     slippage = 2, pyramiding = 0)
+
+mode   = input.string("롱만", "쓰는 방법", options = ["롱만", "롱·숏(원조)"])
+atrLen = input.int(10, "ATR 기간", minval = 1)
+factor = input.float(3.0, "배수", minval = 0.1, step = 0.5)
+startT = input.time(timestamp("01 Jan 2020 00:00 +0000"), "백테스트 시작일")
+
+[st, dir] = ta.supertrend(factor, atrLen)
+up = dir < 0   // 초록(오르는 중)
+
+if time >= startT
+    if up and strategy.position_size <= 0
+        strategy.entry("Long", strategy.long, comment = "산다")
+    if not up
+        if mode == "롱만"
+            strategy.close("Long", comment = "판다")
+        else if strategy.position_size >= 0
+            strategy.entry("Short", strategy.short, comment = "숏")
+
+plot(up ? st : na, "초록 선", color = color.new(color.green, 0), linewidth = 2, style = plot.style_linebr)
+plot(up ? na : st, "빨간 선", color = color.new(color.red, 0), linewidth = 2, style = plot.style_linebr)
